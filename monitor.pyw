@@ -1,6 +1,7 @@
 """Compact, read-only native monitor for the Thermal Grizzly WireView Pro II."""
 import collections
 import ctypes
+import faulthandler
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -8,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -23,6 +25,13 @@ BG, PANEL, LINE = '#111418', '#1b2026', '#303842'
 TEXT, MUTED, GREEN, AMBER, RED = '#f0f3f5', '#929da9', '#b3ed8b', '#ffce79', '#ff8585'
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s',
                     handlers=[RotatingFileHandler(BASE / 'monitor.log', maxBytes=1_000_000, backupCount=2)])
+# pythonw has no console, so make sure every way of dying leaves a trace:
+# uncaught Python errors (main or worker threads) go to monitor.log; hard native crashes
+# (e.g. inside Tk) are dumped by faulthandler to crash.log, which is only written on a crash.
+sys.excepthook = lambda kind, value, trace: logging.critical('Uncaught exception', exc_info=(kind, value, trace))
+threading.excepthook = lambda args: logging.critical('Uncaught exception in thread %s', args.thread and args.thread.name,
+                                                     exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+faulthandler.enable(open(BASE / 'crash.log', 'a', encoding='utf-8'))
 
 
 STATUS_CHANNEL = 'Local\\WireViewStatus'

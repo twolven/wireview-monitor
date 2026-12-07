@@ -31,7 +31,7 @@ def publish_status(value):
     pending.replace(BASE / 'status.json')
 
 
-# (MSI Afterburner source, label, unit, decimals, trace range: (lo, hi) | 'max' | None=auto)
+# (sensor source name, label, unit, decimals, trace range: (lo, hi) | 'max' | None=auto)
 TEMP_COLORS = (GREEN, '#7cc4ff', AMBER, '#d9a0ff')
 
 TILES = (
@@ -396,7 +396,7 @@ class Monitor:
         xs = [28, 338, 648, 958] if PC_POWER_ENABLED else [28, 493, 958]
         if PC_POWER_ENABLED:
             self.metric(xs.pop(0), 'PC POWER', pc_watts, 'W', 'EcoFlow AC output' if pc_live else 'EcoFlow unavailable', TEXT if pc_live else MUTED)
-        self.metric(xs[0], 'GPU BOARD POWER', gpu_watts, 'W', 'Whole card · 5 min' if gpu_power else 'Afterburner not running',
+        self.metric(xs[0], 'GPU BOARD POWER', gpu_watts, 'W', 'Whole card · 5 min' if gpu_power else 'NVIDIA driver unavailable',
                     TEXT if gpu_power else MUTED, trace=self.system_history['GPU2 power'])
         stats = f'MIN {self.minimum:.0f}  AVG {self.total/self.count:.0f}  PEAK {self.peak:.0f}' if self.count else '12V-2x6 cable'
         self.metric(xs[1], 'CONNECTOR POWER', power, 'W', stats, self.load_color(s['power'] if s else None, power_limit, live),
@@ -478,7 +478,7 @@ class Monitor:
     def draw_system(self):
         self.rect(28, 152, 776, 512)
         self.text(48, 164, 'CPU · GPU · MEMORY', 11, MUTED, weight='bold')
-        source = 'MSI Afterburner · 1 Hz · 5-minute traces' if self.system else 'MSI Afterburner not running — start it (tray only) for CPU/GPU data'
+        source = 'Windows + NVIDIA driver · 1 Hz · 5-minute traces' if self.system else 'Sensor sources unavailable — see monitor.log'
         self.text(784, 164, source, 10, AMBER if not self.system else MUTED, anchor='ne')
         height = 137
         n = 0

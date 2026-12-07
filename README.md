@@ -28,7 +28,7 @@ uv pip install --python .venv/Scripts/python.exe -r requirements.txt
   covers every load on the EcoFlow's AC outputs, not just this PC. A disconnected bridge or a reading older
   than five seconds shows a dash. It opens no connection of its own.
 - Connector power, supply voltage and total current. The separate hottest-sensor card was dropped as redundant with the temperature panel.
-- GPU board power (with its own 5-minute trace in the card) plus an 11-tile CPU / RAM / GPU panel (CPU temp, usage, power, clock; RAM used; GPU usage, VRAM, temp, voltage, core clock, memory clock) with 5-minute traces. The supply-voltage card and footer bar were removed; USB status, cable rating and fan duty sit in the header, and the four WireView temperatures have a 5-minute chart. These come straight from Windows and the NVIDIA driver via `sysmon.py`; nothing else has to run. CPU usage comes from GetSystemTimes and RAM from GlobalMemoryStatusEx. CPU clock and package power come from PDH counters (`% Processor Performance` x `Processor Frequency`, and the RAPL `Energy Meter`). GPU readings come from NVML, and GPU core voltage from NVAPI ClientVoltRailsGetStatus. CPU temperature (Ryzen Tctl) comes from `C:\ProgramData\CpuTempBridge\cputemp.json`, written once a second by the elevated `CpuTempBridge` startup task (SYSTEM) using the signed PawnIO driver (a small companion reader, not included in this repo); without it the CPU TEMP tile shows a dash. The `GPU2 ...` key names are kept from the old MSI Afterburner source, which was removed on 2026-12-06.
+- GPU board power (with its own 5-minute trace in the card) plus an 11-tile CPU / RAM / GPU panel (CPU temp, usage, power, clock; RAM used; GPU usage, VRAM, temp, voltage, core clock, memory clock) with 5-minute traces. The supply-voltage card and footer bar were removed; USB status, cable rating and fan duty sit in the header, and the four WireView temperatures have a 5-minute chart. These come straight from Windows and the NVIDIA driver via `sysmon.py`; nothing else has to run. CPU usage comes from GetSystemTimes and RAM from GlobalMemoryStatusEx. CPU clock and package power come from PDH counters (`% Processor Performance` x `Processor Frequency`, and the RAPL `Energy Meter`). GPU readings come from NVML, and GPU core voltage from NVAPI ClientVoltRailsGetStatus. CPU temperature (Ryzen Tctl) comes from the RAM-only shared-memory channel `Global\CpuTempBridge`, published once a second by the elevated `CpuTempBridge` startup task (SYSTEM) using the signed PawnIO driver (a small companion reader, not included in this repo); without it the CPU TEMP tile shows a dash. The `GPU2 ...` key names are kept from the old MSI Afterburner source, which was removed on 2026-12-06.
 - Connector power and GPU board power each carry a five-minute trace in their card; connector power also shows session minimum, mean and peak. History is in memory only (not logged).
 - All six per-pin currents on the same scale, plus highest-to-lowest spread.
 - Input/output and both external temperatures. External 1 is labeled TG 12-pin;
@@ -85,9 +85,10 @@ Onboard alarms and protection actions operate independently of either desktop ap
 
 The application has no network code, cloud integration, desktop capture, or app
 inspection. The live source is the WireView device, plus the optional PC-power file described above.
-Logs stay here in
-`monitor.log` (rotated at 1 MB) and `status.json` (latest sample only). These files
-include the device identity and readings; status updates every 500 ms.
+The only file written is `monitor.log` (rotated at 1 MB). The latest sample (device identity
+and readings, every 500 ms) is published to the RAM-only shared-memory channel
+`Local\WireViewStatus` instead of a file, to avoid constant SSD writes; other tools can read it
+with `shm.read('Local\\WireViewStatus')`.
 
 Protocol reference (community documentation; this project is not affiliated with Thermal Grizzly):
 https://github.com/Gustav0ar/wireview-pro-ii/blob/main/docs/protocol.md

@@ -6,20 +6,18 @@ Sources, all read-only and unprivileged:
 - CPU power: PDH 'Energy Meter(RAPL_Package0_PKG)\\Power' (milliwatts).
 - GPU usage/VRAM/clocks/temperature/power: NVML (nvml.dll).
 - GPU core voltage: NVAPI ClientVoltRailsGetStatus (0x465F9BCF), microvolts at offset 40.
-- CPU temperature: Ryzen Tctl from C:\\ProgramData\\CpuTempBridge\\cputemp.json, written once a second
-  by the elevated CpuTempBridge task via the signed PawnIO driver.
-  If the file is missing or stale the tile shows a dash.
+- CPU temperature: Ryzen Tctl from shared memory 'Global\\CpuTempBridge' (RAM only), published once a
+  second by the CpuTempBridge task via the signed PawnIO driver. If it is absent or stale the tile shows a dash.
 
 read() returns {Afterburner-style source name: dict(value, min, max)}; keys keep the old
 'GPU2 ...' names so monitor.pyw is unchanged.  Values refresh at most once per second.
 """
 import ctypes as c
 from ctypes import wintypes as w
-import json
 import logging
-import os
-from pathlib import Path
 import time
+
+import shm
 
 log = logging.getLogger(__name__)
 PERIOD = 1.0
@@ -133,16 +131,16 @@ class _NvVolt:
         return {}
 
 
-CPU_TEMP_FILE = Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'CpuTempBridge' / 'cputemp.json'
+CPU_TEMP_CHANNEL = 'Global\\CpuTempBridge'
 
 
 def _cpu_temp():
-    """Ryzen Tctl published by the CpuTempBridge task (PawnIO); None if missing or older than 5 s."""
+    """Ryzen Tctl published in shared memory by the CpuTempBridge task (PawnIO); None if absent or older than 5 s."""
     try:
-        data = json.loads(CPU_TEMP_FILE.read_text(encoding='utf-8'))
-        if abs(time.time() - data['time']) <= 5:
+        data = shm.read(CPU_TEMP_CHANNEL)
+        if data and abs(time.time() - data['time']) <= 5:
             return float(data['tctl_c'])
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
 

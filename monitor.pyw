@@ -16,6 +16,7 @@ from protocol import Device, fault_names, FAULTS
 from limits import pin_reference, load_level
 from pc_power import ENABLED as PC_POWER_ENABLED, read_pc_power
 from sysmon import Sensors
+import shm
 
 BASE = Path(__file__).resolve().parent
 BG, PANEL, LINE = '#111418', '#1b2026', '#303842'
@@ -24,11 +25,17 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(mess
                     handlers=[RotatingFileHandler(BASE / 'monitor.log', maxBytes=1_000_000, backupCount=2)])
 
 
+STATUS_CHANNEL = 'Local\\WireViewStatus'
+_status_writer = None
+
+
 def publish_status(value):
-    value = dict(value, pc_power=read_pc_power())
-    pending = BASE / 'status.tmp'
-    pending.write_text(json.dumps(value, indent=2), encoding='utf-8')
-    pending.replace(BASE / 'status.json')
+    """Latest status for other tools, published to shared memory (RAM only, no SSD writes).
+    Read it with shm.read('Local\\\\WireViewStatus')."""
+    global _status_writer
+    if _status_writer is None:
+        _status_writer = shm.Writer(STATUS_CHANNEL)
+    _status_writer.publish(dict(value, pc_power=read_pc_power()))
 
 
 # (sensor source name, label, unit, decimals, trace range: (lo, hi) | 'max' | None=auto)

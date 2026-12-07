@@ -120,7 +120,12 @@ class Monitor:
         self.canvas.bind('<Motion>', self.hovered)
         self.canvas.bind('<Leave>', lambda _: self.hovered(None))
         self.regions = []
+        self.pool = []  # (canvas id, kind) reused every frame; see item()
+        self.used = 0
         self.hover = None
+        self.hover_items = (self.canvas.create_rectangle(0, 0, 0, 0, fill='#0d1013', outline=LINE, state='hidden'),
+                            self.canvas.create_line(0, 0, 0, 0, fill='#8892a0', dash=(3, 3), state='hidden'),
+                            self.canvas.create_text(0, 0, anchor='nw', fill=TEXT, state='hidden'))
         root.bind('t', lambda _: self.toggle_topmost())
         root.bind('s', lambda _: self.toggle_safety())
         root.protocol('WM_DELETE_WINDOW', self.close)
@@ -238,17 +243,42 @@ class Monitor:
             return MUTED
         return {'normal': GREEN, 'near': AMBER, 'high': RED, 'unknown': MUTED}[load_level(value, limit)]
 
+    # Tk 9.0.x leaks ~85 bytes native memory per canvas item created then deleted (Tk 8.6 does not).
+    # Redrawing 4x/s by delete('all') + create grew this process ~180 MB/hour, so each frame
+    # reuses its items in creation order: coords + itemconfigure, leftovers hidden.
+    DEFAULTS = {'text': dict(width=0), 'rectangle': {}, 'line': {}}
+
+    def item(self, kind, coords, **options):
+        index = self.used
+        self.used += 1
+        options = dict(self.DEFAULTS[kind], state='normal', **options)
+        if index < len(self.pool):
+            existing, existing_kind = self.pool[index]
+            if existing_kind == kind:
+                self.canvas.coords(existing, *coords)
+                self.canvas.itemconfigure(existing, **options)
+                return existing
+            self.canvas.delete(existing)
+        created = getattr(self.canvas, 'create_' + kind)(*coords, **options)
+        if index < len(self.pool):
+            self.pool[index] = (created, kind)
+            if index + 1 < len(self.pool):
+                self.canvas.tag_lower(created, self.pool[index + 1][0])
+        else:
+            self.pool.append((created, kind))
+        return created
+
     def text(self, x, y, value, size=13, fill=TEXT, anchor='nw', weight='normal', **kw):
-        return self.canvas.create_text(x * self.sx, y * self.sy, text=value, fill=fill,
-                                       anchor=anchor, font=('Segoe UI', -max(9, int(size * self.scale)), weight), **kw)
+        return self.item('text', (x * self.sx, y * self.sy), text=value, fill=fill, anchor=anchor,
+                         font=('Segoe UI', -max(9, int(size * self.scale)), weight), **kw)
 
     def rect(self, x, y, w, h, fill=PANEL, outline=''):
-        self.canvas.create_rectangle(x*self.sx, y*self.sy, (x+w)*self.sx, (y+h)*self.sy,
-                                     fill=fill, outline=outline, width=1)
+        self.item('rectangle', (x*self.sx, y*self.sy, (x+w)*self.sx, (y+h)*self.sy),
+                  fill=fill, outline=outline, width=1)
 
     def rule(self, x1, y1, x2, y2, fill=LINE, width=1):
-        self.canvas.create_line(x1*self.sx, y1*self.sy, x2*self.sx, y2*self.sy,
-                                fill=fill, width=max(1, width*self.scale))
+        self.item('line', (x1*self.sx, y1*self.sy, x2*self.sx, y2*self.sy),
+                  fill=fill, width=max(1, width*self.scale))
 
     def metric(self, x, title, value, unit, detail, color=TEXT, trace=None):
         w = 294
@@ -279,7 +309,7 @@ class Monitor:
         for t, v in entries:
             points.extend(((left+(t-(now-300))/300*(right-left))*self.sx,
                            (bottom-(v-low)/(high-low)*(bottom-top))*self.sy))
-        self.canvas.create_line(*points, fill=color, width=max(1, width*self.scale))
+        self.item('line', points, fill=color, width=max(1, width*self.scale))
 
     def hovered(self, event):
         self.hover = (event.x, event.y) if event else None
@@ -287,8 +317,10 @@ class Monitor:
 
     def draw_hover(self):
         """Crosshair and tooltip for the trace under the mouse; redrawn after every frame."""
-        self.canvas.delete('hover')
-        if not self.hover:
+        box, crosshair, label = self.hover_items
+        for existing in self.hover_items:
+            self.canvas.itemconfigure(existing, state='hidden')
+        if not self.hover or not hasattr(self, 'sx'):
             return
         mx, my = self.hover
         for region in self.regions:
@@ -306,23 +338,27 @@ class Monitor:
                 stamp = when
             rows.append((name, color, value))
         x = (left + (stamp - (now - 300)) / 300 * (right - left)) * self.sx
-        self.canvas.create_line(x, region['top']*self.sy + 20*self.sy, x, region['bottom']*self.sy,
-                                fill='#8892a0', dash=(3, 3), tags='hover')
+        self.canvas.coords(crosshair, x, region['top']*self.sy + 20*self.sy, x, region['bottom']*self.sy)
         lines = [time.strftime('%H:%M:%S', time.localtime(stamp)) + (f"  ·  {region['title']}" if region['title'] else '')]
         lines += [f"{name + '  ' if name else ''}{value:.{region['places']}f} {region['unit']}" for name, _, value in rows]
         size = max(9, int(10 * self.scale))
-        label = self.canvas.create_text(0, 0, text='\n'.join(lines), anchor='nw', fill=TEXT,
-                                        font=('Segoe UI', -size), tags='hover')
+        self.canvas.itemconfigure(label, text='\n'.join(lines), font=('Segoe UI', -size), state='normal')
         x0, y0, x1, y1 = self.canvas.bbox(label)
         w, h = x1 - x0 + 16, y1 - y0 + 12
         bx = x + 12 if x + 12 + w < self.canvas.winfo_width() else x - 12 - w
         by = max(4, min(my - h - 8, self.canvas.winfo_height() - h - 4))
         self.canvas.coords(label, bx + 8, by + 6)
-        box = self.canvas.create_rectangle(bx, by, bx + w, by + h, fill='#0d1013', outline=LINE, tags='hover')
-        self.canvas.tag_lower(box, label)
+        self.canvas.coords(box, bx, by, bx + w, by + h)
+        for existing in (crosshair, box):
+            self.canvas.itemconfigure(existing, state='normal')
+        for existing in (crosshair, box, label):  # above every pooled item, label on top
+            self.canvas.tag_raise(existing)
 
     def draw(self):
+        self.used = 0
         self._draw()
+        for existing, _ in self.pool[self.used:]:
+            self.canvas.itemconfigure(existing, state='hidden')
         self.draw_hover()
 
     def _draw(self):
@@ -331,7 +367,6 @@ class Monitor:
         self.sx = self.canvas.winfo_width() / 1280
         self.sy = self.canvas.winfo_height() / 680
         self.scale = min(self.sx, self.sy)
-        self.canvas.delete('all')
         self.regions = []
         s = self.sample
         live = bool(s and self.connection['state'] == 'live' and time.time()-s['timestamp'] < 2.5)
@@ -422,8 +457,8 @@ class Monitor:
             for t, v in trace:
                 points.extend(((left + (t - (now - 300)) / 300 * (right - left)) * self.sx,
                                (bottom - (v - low) / (high - low) * (bottom - top)) * self.sy))
-            self.canvas.create_line(*points, fill=TEMP_COLORS[n] if live else MUTED,
-                                    width=max(1, 1.5 * self.scale))
+            self.item('line', points, fill=TEMP_COLORS[n] if live else MUTED,
+                      width=max(1, 1.5 * self.scale))
         self.rule(840, 568, 1232, 568)
         s = self.sample
         active = s['active_faults'] if s else None
@@ -498,10 +533,10 @@ class Monitor:
         self.text(1232, 373, f'Amber ≥{reference*.9:.2f} A · Red ≥{reference:g} A', 9, MUTED, anchor='ne')
 
     def draw_safety(self, live):
-        before = set(self.canvas.find_all())
+        first = self.used
         self.draw_safety_content(live)
-        for item in set(self.canvas.find_all()) - before:
-            self.canvas.move(item, 0, -74 * self.sy)
+        for existing, _ in self.pool[first:self.used]:
+            self.canvas.move(existing, 0, -74 * self.sy)
 
     def draw_safety_content(self, live):
         self.rect(28, 226, 1224, 512)
@@ -555,6 +590,11 @@ if __name__ == '__main__':
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         pass
+    # Own taskbar identity + icon, so it doesn't inherit (or group under) whichever pythonw.exe runs it.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('WireViewMonitor')
+    except Exception:
+        pass
     # A named mutex prevents two copies competing for the same serial port.
     ctypes.windll.kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p)
     ctypes.windll.kernel32.CreateMutexW.restype = ctypes.c_void_p
@@ -565,6 +605,9 @@ if __name__ == '__main__':
         try:
             logging.info('Starting WireView Monitor')
             root = tk.Tk()
+            icon = Path(__file__).with_name('wireview.ico')
+            if icon.exists():
+                root.iconbitmap(default=str(icon))
             app = Monitor(root)
             root.mainloop()
         except Exception:
